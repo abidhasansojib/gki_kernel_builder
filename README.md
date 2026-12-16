@@ -10,6 +10,9 @@ Android 16 GKI kernel (`6.12.69-android16`, `2026-03`) with SukiSU-Nova, SUSFS, 
 
 </div>
 
+> [!IMPORTANT]
+> **Compatibility:** This kernel works on **Xiaomi HyperOS 4 only**. Do not flash on HyperOS 3 or other ROMs.
+
 ---
 
 ## Features
