@@ -41,6 +41,10 @@ runs:
 
         init_repo() {
           repo init -u https://android.googlesource.com/kernel/manifest -b common-${FORMATTED_BRANCH} --depth=1 || { echo "ERROR: repo init failed" >&2; return 1; }
+          if [ -f .repo/repo/repo ] && [ -d "${{ github.workspace }}/git-repo" ]; then
+            cp -f .repo/repo/repo "${{ github.workspace }}/git-repo/repo"
+            chmod +x "${{ github.workspace }}/git-repo/repo"
+          fi
           DEFAULT_MANIFEST_PATH=.repo/manifests/default.xml
           DEPRECATED=false
           TAG_FALLBACK=""

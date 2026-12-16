@@ -33,7 +33,11 @@ runs:
           done
           return 1
         }
-        retry curl -L https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/git-repo/repo"
+        if curl -fsSL --retry 5 --retry-delay 5 "https://gerrit.googlesource.com/git-repo/+/refs/heads/main/repo?format=TEXT" | base64 -d > "${{ github.workspace }}/git-repo/repo" && [ -s "${{ github.workspace }}/git-repo/repo" ]; then
+          echo "Downloaded latest repo launcher from gerrit.googlesource.com"
+        else
+          retry curl -L https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/git-repo/repo"
+        fi
         chmod +x "${{ github.workspace }}/git-repo/repo"
         echo "${{ github.workspace }}/git-repo" >> "$GITHUB_PATH"
 
