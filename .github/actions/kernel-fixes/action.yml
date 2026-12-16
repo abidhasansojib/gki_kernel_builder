@@ -16,11 +16,11 @@ inputs:
   sublevel:
     required: false
     type: string
-    default: '30'
+    default: '69'
   os_patch_level:
     required: false
     type: string
-    default: '2025-07'
+    default: '2026-03'
 
 runs:
   using: composite
@@ -135,7 +135,7 @@ runs:
         echo "**Kernel Version:** ${{ inputs.android_version }} + ${{ inputs.kernel_version }} (sublevel ${{ inputs.sublevel }})" >> "$SUMMARY_FILE"
         echo "" >> "$SUMMARY_FILE"
         echo "### Fix Status" >> "$SUMMARY_FILE"
-        echo "- Android 16 (6.12.30) compatibility validated" >> "$SUMMARY_FILE"
+        echo "- Android 16 (6.12.69) compatibility validated" >> "$SUMMARY_FILE"
         echo "- /proc/config.gz root & stealth config sanitization enabled (preserves DroidSpaces & NetHunter configs)" >> "$SUMMARY_FILE"
         echo "- USB Gadget ConfigFS multi-gadget support patched" >> "$SUMMARY_FILE"
         echo "- USB Arsenal PiKVM DVD-ROM (>2.36GB ISO) & HID bInterval patches applied" >> "$SUMMARY_FILE"

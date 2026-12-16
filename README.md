@@ -3,10 +3,10 @@
 # GKI Kernel Builder
 
 [![Android](https://img.shields.io/badge/Android-16-blue)](https://android.googlesource.com/)
-[![Linux](https://img.shields.io/badge/Kernel-6.12.30-red)](https://kernel.org/)
+[![Linux](https://img.shields.io/badge/Kernel-6.12.69-red)](https://kernel.org/)
 [![Root](https://img.shields.io/badge/Root-SukiSU--Nova-green)](https://github.com/SukiSU-Nova/SukiSU-Nova)
 
-Android 16 GKI kernel (`6.12.30-android16`, `2025-07`) with SukiSU-Nova, SUSFS, NoMount, DroidSpaces, and NetHunter wireless support.
+Android 16 GKI kernel (`6.12.69-android16`, `2026-03`) with SukiSU-Nova, SUSFS, NoMount, DroidSpaces, and NetHunter wireless support.
 
 </div>
 

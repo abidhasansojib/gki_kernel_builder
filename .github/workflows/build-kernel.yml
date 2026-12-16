@@ -178,8 +178,8 @@ jobs:
       VERSION: "android16-6.12"
       ANDROID_VERSION: "android16"
       KERNEL_VERSION: "6.12"
-      SUBLEVEL: "30"
-      OS_PATCH_LEVEL: "2025-07"
+      SUBLEVEL: "69"
+      OS_PATCH_LEVEL: "2026-03"
 
     steps:
       - name: Checkout Repository
@@ -205,13 +205,13 @@ jobs:
           version: "android16-6.12"
           android_version: "android16"
           kernel_version: "6.12"
-          os_patch_level: "2025-07"
+          os_patch_level: "2026-03"
 
       - name: Set Build Timestamp from Kernel Commit
         shell: bash
         run: |
           set -x
-          FIXED_BUILD_DATE="2025-07-05 04:20:00 UTC"
+          FIXED_BUILD_DATE="2026-03-01 04:20:00 UTC"
           SOURCE_DATE_EPOCH=$(date -u -d "$FIXED_BUILD_DATE" +%s)
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> $GITHUB_ENV
           KBUILD_TS=$(date -u -d @${SOURCE_DATE_EPOCH} '+%a %b %d %H:%M:%S UTC %Y')
@@ -228,7 +228,7 @@ jobs:
           android_version: "android16"
           kernel_version: "6.12"
           sublevel: "30"
-          os_patch_level: "2025-07"
+          os_patch_level: "2026-03"
 
       - name: Fetch Official NoMount Release ZIP
         if: ${{ inputs.use_nomount }}
@@ -243,7 +243,7 @@ jobs:
           android_version: "android16"
           kernel_version: "6.12"
           sublevel: ${{ steps.extract.outputs.sublevel }}
-          os_patch_level: "2025-07"
+          os_patch_level: "2026-03"
 
       - name: Setup Root Implementation
         uses: ./.github/actions/kernelsu
@@ -259,7 +259,7 @@ jobs:
           version: "android16-6.12"
           android_version: "android16"
           kernel_version: "6.12"
-          os_patch_level: "2025-07"
+          os_patch_level: "2026-03"
           sublevel: ${{ steps.extract.outputs.sublevel }}
           root_flavor: ${{ matrix.flavor }}
 
@@ -404,8 +404,8 @@ jobs:
           # GKI Kernel Build Summary
 
           ## Status: __STATUS__
-          - **Kernel Version:** 6.12.30-android16
-          - **OS Patch Level:** 2025-07
+          - **Kernel Version:** 6.12.69-android16
+          - **OS Patch Level:** 2026-03
           - **Root Flavor:** __ROOT_FLAVOR__
           - **Vendor Bypass:** Baked In (Default)
           - **Commit Mode:** __COMMIT_MODE__
@@ -562,7 +562,7 @@ jobs:
             echo "" >> "$RELEASE_BODY_FILE"
           fi
 
-          echo "## Android 16 GKI Kernel (\`6.12.30-android16\`, \`2025-07\`) — Release #${{ github.run_number }}" >> "$RELEASE_BODY_FILE"
+          echo "## Android 16 GKI Kernel (\`6.12.69-android16\`, \`2026-03\`) — Release #${{ github.run_number }}" >> "$RELEASE_BODY_FILE"
           echo "" >> "$RELEASE_BODY_FILE"
           echo "### Features" >> "$RELEASE_BODY_FILE"
           echo "- **SukiSU-Nova** — Kernel-based root with built-in Zygisk and KPM support" >> "$RELEASE_BODY_FILE"
@@ -583,7 +583,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "v6.12.30-android16-${{ github.run_number }}"
+          tag_name: "v6.12.69-android16-${ github.run_number }"
           name: ${{ env.RELEASE_NAME }}
           draft: ${{ inputs.release_type == 'Draft' }}
           prerelease: ${{ inputs.release_type == 'Pre-Release' }}

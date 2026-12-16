@@ -31,3 +31,6 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 .github/scripts/validate_python.py
+
+      - name: Verify version consistency
+        run: python3 .github/scripts/verify_versions.py

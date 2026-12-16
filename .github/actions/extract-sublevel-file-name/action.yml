@@ -12,11 +12,11 @@ inputs:
   os_patch_level:
     required: false
     type: string
-    default: '2025-07'
+    default: '2026-03'
   sublevel:
     required: false
     type: string
-    default: '30'
+    default: '69'
 outputs:
   file_name:
     value: ${{ steps.extract.outputs.file_name }}

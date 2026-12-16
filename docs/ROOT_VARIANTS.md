@@ -1,6 +1,6 @@
-# GKI Root, Stealth, & NetHunter Variants (Android 16 - 6.12.30)
+# GKI Root, Stealth, & NetHunter Variants (Android 16 - 6.12.69)
 
-This document details the root implementations, stealth modules, coexistence strategies, and penetration testing integrations supported by **`gki_kernel_builder`** for the **Android 16 GKI (Kernel 6.12.30 / 2025-07)** target.
+This document details the root implementations, stealth modules, coexistence strategies, and penetration testing integrations supported by **`gki_kernel_builder`** for the **Android 16 GKI (Kernel 6.12.69 / 2026-03)** target.
 
 ---
 

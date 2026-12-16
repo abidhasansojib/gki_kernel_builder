@@ -17,7 +17,7 @@ inputs:
   os_patch_level:
     description: 'OS patch level (e.g., 2025-07)'
     required: false
-    default: '2025-07'
+    default: '2026-03'
 
 outputs:
   deprecated_branch:

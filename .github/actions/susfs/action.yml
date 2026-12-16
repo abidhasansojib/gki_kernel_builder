@@ -20,11 +20,11 @@ inputs:
   os_patch_level:
     description: 'OS patch level (e.g., 2025-07)'
     required: false
-    default: "2025-07"
+    default: "2026-03"
   sublevel:
     description: 'Kernel sublevel'
     required: false
-    default: "30"
+    default: "69"
   root_flavor:
     description: 'Selected root implementation (default: SukiSU-Nova)'
     required: false
