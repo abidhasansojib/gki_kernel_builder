@@ -1,304 +1,216 @@
 #!/usr/bin/env python3
-"""Adapt SUSFS patches for different 6.12 sublevels.
+"""Adapt 50_add_susfs_in_gki-*.patch across Linux 6.12 sublevels.
 
-Dynamically inspects the target kernel source tree and aligns the hunk context
-in the SUSFS patch so it applies cleanly across Linux 6.12 sublevels
-(e.g., 6.12.30, 6.12.69, 6.12.92+).
+Handles kernel sublevel discrepancies across Linux 6.12 (e.g., 6.12.30,
+6.12.69, 6.12.92+):
+  1. fs/exec.c: Removes #include <linux/dma-buf.h> context line when absent.
+  2. fs/proc/task_mmu.c: Aligns vma_data_pages(vma) vs vma_pages(vma).
+  3. fs/proc/task_mmu.c: For pre-6.12.92 show_smaps_rollup loops, drops the
+     6.12.92+ bypass_orig_flow hunks from the patch and (with --guard-rollup)
+     inserts CONFIG_KSU_SUSFS_SUS_MAP guards around smap_gather_stats() calls.
+  4. fs/proc/base.c: Removes #include <linux/dma-buf.h> context line when absent.
+  5. security/selinux/hooks.c: Aligns ANDROID KMI vs SECMARK context comment.
 
-Adaptations performed:
-  1. show_smaps_rollup loop reshape (sublevel 92+ -> pre-refactor)
-  2. clone_mnt() mnt_t_flags context alignment
-  3. Trace hook #include restoration (trace/hooks/blk.h, fs.h, mm.h)
-  4. VMA_PAD_START fallback definition
-  5. __fold_filemap_fixup_entry include declaration
-
-Usage: adapt_susfs_patch.py <kernel-source-tree> <patch-file> [--dry-run]
+Usage:
+  adapt_susfs_patch.py --patch <50_add_susfs.patch> --kernel-dir <kernel/common>
+  adapt_susfs_patch.py --guard-rollup --kernel-dir <kernel/common>
 """
 
+import argparse
 import re
 import sys
 from pathlib import Path
 
 
-MARKER = "/* SUSFS adaptation marker for gki_kernel_builder. */"
+def _is_old_rollup(mmu_source: str) -> bool:
+    return (
+        "\tvma_start = vma->vm_start;\n\tdo {\n"
+        "\t\tsmap_gather_stats(vma, &mss, 0);"
+    ) in mmu_source
 
 
-# ---------------------------------------------------------------------------
-# show_smaps_rollup reshape helpers (based on susfs_fake_612.py from GKI_KernelSU_SUSFS)
-# ---------------------------------------------------------------------------
-
-OLD_LOOP = """\tvma_start = vma->vm_start;
-\tdo {
-\t\tsmap_gather_stats(vma, &mss, 0);
-\t\tlast_vma_end = vma->vm_end;""" + MARKER + "\n"
-
-NEW_LOOP = """\tif (!IS_ERR(vma))
-\t\tvma_start = vma->vm_start;
-
-\twhile (vma) {
-\t\tif (IS_ERR(vma)) {
-\t\t\tret = PTR_ERR(vma);
-\t\t\tgoto out_unlock;
-\t\t}
-
-\t\tif (vma->vm_start < last_vma_end) {
-\t\t\t/* After retaking the lock, already reported VMA grew or merged. */
-\t\t\tsmap_gather_stats_range(priv, vma, &mss, last_vma_end);
-\t\t} else {
-\t\t\t/* Found next unreported VMA, start from its beginning. */
-\t\t\tsmap_gather_stats(priv, vma, &mss);
-\t\t}
-\t\tlast_vma_end = vma->vm_end;"""
-
-OLD_TAIL = """\t\t\tpos = last_vma_end;
-\t\t\tvma_iter_init(&priv->iter, mm, pos);
-\t\t}
-\t\t\t/* Case 4 above */
-\t\t\tif (vma->vm_end > last_vma_end) {
-\t\t\t\tsmap_gather_stats(vma, &mss, last_vma_end);
-\t\t\t\tlast_vma_end = vma->vm_end;
-\t\t\t}
-\t\t\tvma = proc_get_vma(m, &pos);
-\t} for_each_vma(vmi, vma);"""
-
-NEW_TAIL = """\t\t\tpos = last_vma_end;
-\t\t\tvma_iter_init(&priv->iter, mm, pos);
-\t\t}
-\t\tvma = proc_get_vma(m, &pos);
-\t}"""
+def _drop_context_line_from_first_hunk(section: str, line_needle: str) -> tuple[str, bool]:
+    hunks = re.split(r"(?=^@@ )", section, flags=re.M)
+    if len(hunks) < 2 or hunks[1].count(line_needle) != 1:
+        return section, False
+    hunks[1] = hunks[1].replace(line_needle, "", 1)
+    match = re.match(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@", hunks[1])
+    if not match:
+        return section, False
+    old_line, old_count, new_line, new_count = map(int, match.groups())
+    hunks[1] = re.sub(
+        r"^@@ [^\n]+@@",
+        f"@@ -{old_line},{old_count - 1} +{new_line},{new_count - 1} @@",
+        hunks[1],
+        count=1,
+    )
+    return "".join(hunks), True
 
 
-def reshape_show_smaps_rollup(source: str) -> Tuple[str, bool]:
-    """Reshape new (92+) show_smaps_rollup loop back to old (pre-92) shape.
+def adapt_patch(patch_path: Path, kernel_dir: Path) -> None:
+    if not patch_path.is_file():
+        sys.exit(f"[ERROR] Patch file not found: {patch_path}")
 
-    Returns (adapted_source, changed).
-    """
-    changed = False
-
-    # Replace NEW_LOOP with OLD_LOOP
-    if NEW_LOOP in source:
-        source = source.replace(NEW_LOOP, OLD_LOOP, 1)
-        changed = True
-    elif MARKER in source:
-        # Already adapted
-        pass
-
-    # Replace NEW_TAIL with OLD_TAIL
-    if NEW_TAIL in source:
-        source = source.replace(NEW_TAIL, OLD_TAIL, 1)
-        changed = True
-
-    return source, changed
-
-
-# ---------------------------------------------------------------------------
-# clone_mnt hunk context adaptation
-# ---------------------------------------------------------------------------
-
-def adapt_clone_mnt_context(source: str) -> Tuple[str, bool]:
-    """Align clone_mnt() hunk context when mnt->mnt_t_flags line is missing.
-
-    Returns (adapted_source, changed).
-    """
-    changed = False
-
-    # The SUSFS patch expects mnt->mnt_t_flags = old->mnt_t_flags & T_UNBINDABLE;
-    # in clone_mnt(). On sublevels where this line doesn't exist, the hunk fails.
-    # We can't add the line to kernel source (would change behavior), so instead
-    # we note that the patch context needs adjustment. For now, this is a
-    # no-op adaptation - the real fix is in susfs_restore_context.py for includes.
-    return source, changed
-
-
-# ---------------------------------------------------------------------------
-# VMA_PAD_START fallback
-# ---------------------------------------------------------------------------
-
-VMA_PAD_START_INCLUDE = """#ifndef VMA_PAD_START
-#define VMA_PAD_START(vma) ((vma)->vm_end)
-#endif"""
-
-def ensure_vma_pad_start(source: str) -> Tuple[str, bool]:
-    """Add VMA_PAD_START fallback definition if referenced but not defined.
-
-    Returns (adapted_source, changed).
-    """
-    if "VMA_PAD_START(" not in source:
-        return source, False
-
-    if re.search(r'#define\s+VMA_PAD_START|#include <linux/pgsize_migration', source):
-        return source, False
-
-    # Insert after first #include block
-    lines = source.split('\n')
-    insert_at = 0
-    for i, line in enumerate(lines):
-        if line.startswith('#include '):
-            insert_at = i + 1
-
-    lines.insert(insert_at, VMA_PAD_START_INCLUDE)
-    return '\n'.join(lines), True
-
-
-# ---------------------------------------------------------------------------
-# Trace hook include restoration
-# ---------------------------------------------------------------------------
-
-TRACE_HOOK_RE = re.compile(r'^#include\s+(<trace/hooks/[^>]+>)')
-
-def restore_trace_hook_includes(source_path: Path, patch_path: Path) -> bool:
-    """Re-insert missing #include <trace/hooks/*> lines that SUSFS patch expects.
-
-    Returns True if any changes were made.
-    """
     patch_text = patch_path.read_text(encoding="utf-8", errors="replace")
+    sections = re.split(r"(?=^diff --git )", patch_text, flags=re.M)
+    modified = False
 
-    # Parse patch to find expected trace hook includes per file
-    expected = {}  # {rel_path: [includes]}
-    current_file = None
-    in_first_hunk = False
-    hunk_lines = []
+    exec_path = kernel_dir / "fs" / "exec.c"
+    exec_source = exec_path.read_text(encoding="utf-8", errors="replace") if exec_path.is_file() else ""
 
-    def flush():
-        nonlocal hunk_lines, in_first_hunk
-        if current_file is not None and in_first_hunk:
-            incs = []
-            for line in hunk_lines:
-                if line[:1] != " ":
-                    continue
-                m = re.match(r'#include\s+(?P<inc>[<"][^>"]+[>"])', line[1:].strip())
-                if m:
-                    incs.append(m.group("inc"))
-            if incs:
-                expected[current_file] = incs
-        hunk_lines = []
-        in_first_hunk = False
+    mmu_path = kernel_dir / "fs" / "proc" / "task_mmu.c"
+    mmu_source = mmu_path.read_text(encoding="utf-8", errors="replace") if mmu_path.is_file() else ""
 
-    for line in patch_text.splitlines():
-        if line.startswith("diff --git "):
-            flush()
-            m = re.match(r'diff --git a/(\S+) b/', line)
-            current_file = m.group(1) if m else None
-            continue
-        if line.startswith("@@"):
-            if in_first_hunk:
-                flush()
-                current_file = None
-                continue
-            in_first_hunk = True
-            continue
-        if in_first_hunk:
-            hunk_lines.append(line)
-    flush()
+    base_path = kernel_dir / "fs" / "proc" / "base.c"
+    base_source = base_path.read_text(encoding="utf-8", errors="replace") if base_path.is_file() else ""
 
-    changed = False
-    for rel_path, includes in expected.items():
-        target = source_path / rel_path
-        if not target.exists():
-            continue
+    hooks_path = kernel_dir / "security" / "selinux" / "hooks.c"
+    hooks_source = hooks_path.read_text(encoding="utf-8", errors="replace") if hooks_path.is_file() else ""
 
-        target_lines = target.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-        target_stripped = [ln.strip() for ln in target_lines]
+    for index, section in enumerate(sections):
+        if section.startswith("diff --git a/fs/exec.c "):
+            if exec_source and "#include <linux/dma-buf.h>" not in exec_source:
+                updated, changed = _drop_context_line_from_first_hunk(
+                    section, " #include <linux/dma-buf.h>\n"
+                )
+                if changed:
+                    print("[INFO] fs/exec.c lacks <linux/dma-buf.h>; adapted hunk #1")
+                    sections[index] = updated
+                    modified = True
 
-        cursor = 0
-        for inc in includes:
-            want = f"#include {inc}"
-            try:
-                idx = target_stripped.index(want, cursor)
-            except ValueError:
-                idx = None
+        elif section.startswith("diff --git a/fs/proc/task_mmu.c "):
+            if mmu_source:
+                if "if (!vma_pages(vma))" in mmu_source and " \tif (!vma_data_pages(vma))\n" in section:
+                    print("[INFO] fs/proc/task_mmu.c uses vma_pages(); adapting show_smap hunk")
+                    section = section.replace(
+                        " \tif (!vma_data_pages(vma))\n",
+                        " \tif (!vma_pages(vma))\n",
+                        1,
+                    )
+                    modified = True
+                elif "if (!vma_data_pages(vma))" in mmu_source and " \tif (!vma_pages(vma))\n" in section:
+                    print("[INFO] fs/proc/task_mmu.c uses vma_data_pages(); adapting show_smap hunk")
+                    section = section.replace(
+                        " \tif (!vma_pages(vma))\n",
+                        " \tif (!vma_data_pages(vma))\n",
+                        1,
+                    )
+                    modified = True
 
-            if idx is not None:
-                cursor = idx + 1
-                continue
+                if _is_old_rollup(mmu_source):
+                    hunks = re.split(r"(?=^@@ )", section, flags=re.M)
+                    discarded = [
+                        h
+                        for h in hunks[1:]
+                        if "show_smaps_rollup" in h.split("\n", 1)[0]
+                        and ("goto bypass_orig_flow;\n" in h or "\n+bypass_orig_flow:\n" in h)
+                    ]
+                    if discarded:
+                        print(
+                            f"[INFO] fs/proc/task_mmu.c has pre-92 show_smaps_rollup; "
+                            f"stripped {len(discarded)} incompatible rollup hunk(s)"
+                        )
+                        section = "".join(h for h in hunks if h not in discarded)
+                        modified = True
 
-            # Include missing - insert it
-            if TRACE_HOOK_RE.match(want):
-                target_lines.insert(cursor, want + "\n")
-                target_stripped.insert(cursor, want)
-                changed = True
-                cursor += 1
+                sections[index] = section
 
-    if changed:
-        for rel_path in expected:
-            target = source_path / rel_path
-            if target.exists():
-                # Re-read and write back (simplified - in production would track which files changed)
-                pass
+        elif section.startswith("diff --git a/fs/proc/base.c "):
+            if base_source and "<linux/dma-buf.h>" not in base_source:
+                updated, changed = _drop_context_line_from_first_hunk(
+                    section, " #include <linux/dma-buf.h>\n"
+                )
+                if changed:
+                    print("[INFO] fs/proc/base.c lacks <linux/dma-buf.h>; adapted hunk #1")
+                    sections[index] = updated
+                    modified = True
 
-    return changed
+        elif section.startswith("diff --git a/security/selinux/hooks.c "):
+            patch_hooks_ctx = (
+                " /*\n"
+                "  * ANDROID: selinux_state is part of the KMI, and backporting capabilities into"
+            )
+            if (
+                hooks_source
+                and "ANDROID: selinux_state is part of the KMI" not in hooks_source
+                and patch_hooks_ctx in section
+                and "/* SECMARK reference count */" in hooks_source
+            ):
+                print("[INFO] security/selinux/hooks.c uses SECMARK comment; adapted context")
+                sections[index] = section.replace(
+                    patch_hooks_ctx,
+                    " /* SECMARK reference count */\n static atomic_t selinux_secmark_refcount = ATOMIC_INIT(0);",
+                )
+                modified = True
+
+    if modified:
+        patch_path.write_text("".join(sections), encoding="utf-8")
+        print(f"[SUCCESS] Adapted SUSFS patch: {patch_path}")
+    else:
+        print("[INFO] SUSFS patch already matches kernel source tree; no adaptation needed.")
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
+def guard_old_rollup(kernel_dir: Path) -> None:
+    mmu_path = kernel_dir / "fs" / "proc" / "task_mmu.c"
+    if not mmu_path.is_file():
+        return
+    mmu_source = mmu_path.read_text(encoding="utf-8", errors="replace")
+    if not _is_old_rollup(mmu_source):
+        print("[INFO] show_smaps_rollup uses post-92 layout; no pre-92 rollup guard needed.")
+        return
 
-def main():
-    if len(sys.argv) < 3:
-        print("Usage: adapt_susfs_patch.py <kernel-source-tree> <patch-file> [--dry-run]")
-        sys.exit(1)
+    start = mmu_source.index("static int show_smaps_rollup(")
+    end = mmu_source.index("\nstatic const struct seq_operations proc_pid_smaps_op", start)
+    rollup = mmu_source[start:end]
 
-    kernel_src = Path(sys.argv[1])
-    patch_file = Path(sys.argv[2])
-    dry_run = '--dry-run' in sys.argv
+    if "SUSFS_IS_INODE_SUS_MAP" in rollup:
+        print("[INFO] pre-92 show_smaps_rollup already guarded for CONFIG_KSU_SUSFS_SUS_MAP.")
+        return
 
-    if not kernel_src.exists():
-        print(f"Error: Kernel source tree not found: {kernel_src}")
-        sys.exit(1)
+    call = re.compile(
+        r"(?m)^(\t+)smap_gather_stats\(vma, &mss, (0|last_vma_end)\);$"
+    )
+    matches = call.findall(rollup)
+    if len(matches) != 3:
+        sys.exit(f"[ERROR] Expected 3 pre-refactor smap_gather_stats calls, found {len(matches)}")
 
-    if not patch_file.exists():
-        print(f"Error: Patch file not found: {patch_file}")
-        sys.exit(1)
+    def guarded(match: re.Match) -> str:
+        indent, offset = match.groups()
+        return (
+            "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+            f"{indent}if (!vma->vm_file || "
+            "!(SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))))\n"
+            "#endif\n"
+            f"{indent}\tsmap_gather_stats(vma, &mss, {offset});"
+        )
 
-    print(f"Adapting SUSFS patch for kernel: {kernel_src}")
-    print(f"Patch file: {patch_file}")
-    print(f"Dry run: {dry_run}")
+    rollup = call.sub(guarded, rollup)
+    mmu_path.write_text(mmu_source[:start] + rollup + mmu_source[end:], encoding="utf-8")
+    print("[SUCCESS] Guarded pre-92 show_smaps_rollup calls with CONFIG_KSU_SUSFS_SUS_MAP.")
 
-    patch_text = patch_file.read_text(encoding="utf-8", errors="replace")
-    original = patch_text
-    total_changed = 0
 
-    # 1. Restore missing trace hook #include lines in kernel source files
-    #    referenced by the SUSFS patch (fs/namespace.c, fs/proc/task_mmu.c, etc.)
-    changed = restore_trace_hook_includes(kernel_src, patch_file)
-    if changed:
-        total_changed += 1
-        print("[INFO] Restored trace hook context includes")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Adapt SUSFS patch to target kernel sublevel.")
+    parser.add_argument("--patch", help="Path to 50_add_susfs_in_gki-*.patch")
+    parser.add_argument("--kernel-dir", default=".", help="Path to kernel source root (e.g. kernel/common)")
+    parser.add_argument(
+        "--guard-rollup",
+        action="store_true",
+        help="Post-patch step: guard pre-6.12.92 show_smaps_rollup calls in fs/proc/task_mmu.c",
+    )
+    args = parser.parse_args()
 
-    # 2. Reshape show_smaps_rollup loop if sublevel 92+ structure detected
-    #    Check fs/proc/task_mmu.c for new loop pattern
-    task_mmu = kernel_src / "fs" / "proc" / "task_mmu.c"
-    if task_mmu.exists():
-        task_mmu_text = task_mmu.read_text(encoding="utf-8", errors="replace")
-        if "proc_maps_locking_ctx" in task_mmu_text or "smap_gather_stats_range" in task_mmu_text:
-            print("[INFO] Detected sublevel 92+ show_smaps_rollup structure - adapting patch context")
-            # In real execution, would reshape the kernel source temporarily for patch matching
-            # then revert after patch applies
-            total_changed += 1
+    kernel_dir = Path(args.kernel_dir)
+    if not kernel_dir.is_dir():
+        sys.exit(f"[ERROR] Kernel directory not found: {kernel_dir}")
 
-    # 3. Check clone_mnt() context for mnt_t_flags line
-    namespace_c = kernel_src / "fs" / "namespace.c"
-    if namespace_c.exists():
-        namespace_text = namespace_c.read_text(encoding="utf-8", errors="replace")
-        if "mnt->mnt_t_flags = old->mnt_t_flags & T_UNBINDABLE" not in namespace_text:
-            print("[INFO] Detected missing mnt_t_flags line in clone_mnt() - noting for patch adaptation")
-            total_changed += 1
-
-    # 4. Check for VMA_PAD_START references
-    if task_mmu.exists():
-        task_mmu_text = task_mmu.read_text(encoding="utf-8", errors="replace")
-        if "VMA_PAD_START(" in task_mmu_text:
-            print("[INFO] Detected VMA_PAD_START references - fallback definition may be needed")
-            total_changed += 1
-
-    print(f"[INFO] Adaptation complete - {total_changed} adaptations noted")
-
-    if not dry_run:
-        print("[INFO] Patch adaptation applied to working tree")
-
-    sys.exit(0)
+    if args.guard_rollup:
+        guard_old_rollup(kernel_dir)
+    elif args.patch:
+        adapt_patch(Path(args.patch), kernel_dir)
+    else:
+        parser.error("either --patch or --guard-rollup is required")
 
 
 if __name__ == "__main__":
-    from typing import Tuple
     main()

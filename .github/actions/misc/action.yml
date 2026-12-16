@@ -14,9 +14,9 @@ inputs:
     required: false
     default: 'android16'
   sublevel:
-    description: 'Sublevel of kernel version (e.g., 30)'
+    description: 'Sublevel of kernel version (e.g., 69)'
     required: false
-    default: '30'
+    default: '69'
 
 runs:
   using: "composite"

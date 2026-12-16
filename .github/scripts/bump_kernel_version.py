@@ -37,9 +37,9 @@ def derive_fields(config: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def update_commits_json(config: Dict[str, Any]) -> None:
-    """Update .github/config/commits.json with new sublevel."""
-    path = REPO_ROOT / ".github" / "config" / "commits.json"
+def update_sublevels_json(config: Dict[str, Any]) -> None:
+    """Update .github/config/<version_string>.json with new sublevel."""
+    path = REPO_ROOT / ".github" / "config" / f"{config['version_string']}.json"
     data = json.loads(path.read_text())
 
     # Find and update the matching sublevel entry, or add new one
@@ -135,6 +135,8 @@ def update_build_workflow(config: Dict[str, Any]) -> None:
 
     # SUBLEVEL env
     text = re.sub(r'SUBLEVEL: "\d+"', f'SUBLEVEL: "{config["sublevel"]}"', text)
+    # sublevel step inputs
+    text = re.sub(r'sublevel: "\d+"', f'sublevel: "{config["sublevel"]}"', text)
     # OS_PATCH_LEVEL env
     text = re.sub(r'OS_PATCH_LEVEL: "\d{4}-\d{2}"', f'OS_PATCH_LEVEL: "{config["os_patch_level"]}"', text)
     # os_patch_level inputs
@@ -148,24 +150,24 @@ def update_build_workflow(config: Dict[str, Any]) -> None:
     )
     # tag_name
     text = re.sub(
-        r'tag_name: "v6\.12\.\d+-android16-\$\{\{ github\.run_number \}\}"',
-        f'tag_name: "{config["release_tag_prefix"]}-${{ github.run_number }}"',
+        r'tag_name: "v6\.12\.\d+-android16-\$\{\{? github\.run_number \}\}"',
+        f'tag_name: "{config["release_tag_prefix"]}-${{{{ github.run_number }}}}"',
         text
     )
     # Release body
     text = re.sub(
-        r'echo "## Android 16 GKI Kernel \(`6\.12\.\d+-android16`, `\d{4}-\d{2}`\)"',
-        f'echo "## Android 16 GKI Kernel (`{config["full_version"]}`, `{config["os_patch_level"]}`)"',
+        r'echo "## Android 16 GKI Kernel \(\\`6\.12\.\d+-android16\\`, \\`\d{4}-\d{2}\\`\)"',
+        f'echo "## Android 16 GKI Kernel (\\`{config["full_version"]}\\`, \\`{config["os_patch_level"]}\\`)"',
         text
     )
     # Build summary display
     text = re.sub(
-        r'-\*\* Kernel Version:\*\* 6\.12\.\d+-android16',
+        r'- \*\*Kernel Version:\*\* 6\.12\.\d+-android16',
         f'- **Kernel Version:** {config["full_version"]}',
         text
     )
     text = re.sub(
-        r'-\*\* OS Patch Level:\*\* \d{4}-\d{2}',
+        r'- \*\*OS Patch Level:\*\* \d{4}-\d{2}',
         f'- **OS Patch Level:** {config["os_patch_level"]}',
         text
     )
@@ -186,6 +188,9 @@ def update_action_defaults(config: Dict[str, Any]) -> None:
         ".github/actions/ntsync/action.yml",
         ".github/actions/btf/action.yml",
         ".github/actions/droidspaces/action.yml",
+        ".github/actions/apply-kernel-branding/action.yml",
+        ".github/actions/misc/action.yml",
+        ".github/actions/cache-setup/action.yml",
     ]
 
     for rel_path in action_files:
@@ -195,21 +200,21 @@ def update_action_defaults(config: Dict[str, Any]) -> None:
         text = path.read_text()
         changed = False
 
-        # Update sublevel default
+        # Update sublevel default (preserve single vs double quotes)
         new_text = re.sub(
-            r'sublevel:\s*\n\s*default: "\d+"',
-            f'sublevel:\n      default: "{config["sublevel"]}"',
-            text
+            r"(sublevel:\s*\n(?:[^\n]*\n){0,3}?\s*default:\s*)(['\"])\d+\2",
+            lambda m: f"{m.group(1)}{m.group(2)}{config['sublevel']}{m.group(2)}",
+            text,
         )
         if new_text != text:
             changed = True
             text = new_text
 
-        # Update os_patch_level default
+        # Update os_patch_level default (preserve single vs double quotes)
         new_text = re.sub(
-            r'os_patch_level:\s*\n\s*default: "\d{4}-\d{2}"',
-            f'os_patch_level:\n      default: "{config["os_patch_level"]}"',
-            text
+            r"(os_patch_level:\s*\n(?:[^\n]*\n){0,3}?\s*default:\s*)(['\"])\d{4}-\d{2}\2",
+            lambda m: f"{m.group(1)}{m.group(2)}{config['os_patch_level']}{m.group(2)}",
+            text,
         )
         if new_text != text:
             changed = True
@@ -265,7 +270,7 @@ def main():
 
     print("\nApplying version updates...")
     if not args.dry_run:
-        update_commits_json(config)
+        update_sublevels_json(config)
         update_readme(config)
         update_agents_md(config)
         update_root_variants(config)
@@ -274,12 +279,12 @@ def main():
         update_kernel_fixes_summary(config)
     else:
         print("  [DRY RUN] Would update:")
-        print("   - .github/config/commits.json")
+        print(f"   - .github/config/{config['version_string']}.json")
         print("   - README.md")
         print("   - AGENTS.md")
         print("   - docs/ROOT_VARIANTS.md")
         print("   - .github/workflows/build-kernel.yml")
-        print("   - action.yml defaults (9 files)")
+        print("   - action.yml defaults (12 files)")
         print("   - .github/actions/kernel-fixes/action.yml")
 
     print("\nDone!")

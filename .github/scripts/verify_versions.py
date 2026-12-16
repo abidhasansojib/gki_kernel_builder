@@ -77,15 +77,17 @@ def main() -> int:
     build_yml = REPO_ROOT / ".github" / "workflows" / "build-kernel.yml"
     if build_yml.exists():
         text = build_yml.read_text()
+        year, month = patch.split("-")
         checks = [
-            (r'SUBLEVEL: "69"', "SUBLEVEL env"),
-            (r'OS_PATCH_LEVEL: "2026-03"', "OS_PATCH_LEVEL env"),
-            (r'os_patch_level: "2026-03"', "os_patch_level input"),
-            (r'FIXED_BUILD_DATE="2026-03-01 04:20:00 UTC"', "FIXED_BUILD_DATE"),
-            (r'tag_name: "v6\.12\.69-android16-\$\{\s*github\.run_number\s*\}"', "tag_name"),
-            (r"Android 16 GKI Kernel \(`6\.12\.69-android16`, `2026-03`\)", "Release body"),
-            (r"- \*\* Kernel Version:\*\* 6\.12\.69-android16", "Build summary kernel"),
-            (r"- \*\* OS Patch Level:\*\* 2026-03", "Build summary patch"),
+            (rf'SUBLEVEL: "{re.escape(sublevel)}"', "SUBLEVEL env"),
+            (rf'OS_PATCH_LEVEL: "{re.escape(patch)}"', "OS_PATCH_LEVEL env"),
+            (rf'os_patch_level: "{re.escape(patch)}"', "os_patch_level input"),
+            (rf'sublevel: "{re.escape(sublevel)}"', "sublevel step input"),
+            (rf'FIXED_BUILD_DATE="{year}-{month}-\d{{2}} 04:20:00 UTC"', "FIXED_BUILD_DATE"),
+            (rf'tag_name: "{re.escape(tag)}-\$\{{\{{ github\.run_number \}}\}}"', "tag_name"),
+            (rf"Android 16 GKI Kernel \(\\?`{re.escape(full)}\\?`, \\?`{re.escape(patch)}\\?`\)", "Release body"),
+            (rf"- \*\*Kernel Version:\*\* {re.escape(full)}", "Build summary kernel"),
+            (rf"- \*\*OS Patch Level:\*\* {re.escape(patch)}", "Build summary patch"),
         ]
         for pattern, desc in checks:
             if not re.search(pattern, text):
@@ -98,7 +100,7 @@ def main() -> int:
         if f'Android 16 ({kernel_ver}.{sublevel}) compatibility validated' not in text:
             all_errors.append("  kernel-fixes/action.yml: MISSING summary version")
 
-    # 6. action.yml defaults (spot check)
+    # 6. action.yml defaults
     action_files = [
         ".github/actions/kernel-fixes/action.yml",
         ".github/actions/download-kernel/action.yml",
@@ -109,25 +111,38 @@ def main() -> int:
         ".github/actions/ntsync/action.yml",
         ".github/actions/btf/action.yml",
         ".github/actions/droidspaces/action.yml",
+        ".github/actions/apply-kernel-branding/action.yml",
+        ".github/actions/misc/action.yml",
+        ".github/actions/cache-setup/action.yml",
     ]
 
     for rel in action_files:
         path = REPO_ROOT / rel
         if path.exists():
             text = path.read_text()
-            # Check both single and double quotes
             if f"default: '{sublevel}'" not in text and f'default: "{sublevel}"' not in text and 'sublevel:' in text:
                 all_errors.append(f"  {rel}: sublevel default not {sublevel}")
             if f"default: '{patch}'" not in text and f'default: "{patch}"' not in text and 'os_patch_level:' in text:
                 all_errors.append(f"  {rel}: os_patch_level default not {patch}")
 
-    # 7. commits.json has the sublevel entry
+    # 7. android16-6.12.json has the sublevel entry, and commits.json has pins
+    sublevels_cfg = REPO_ROOT / ".github" / "config" / f"{config['version_string']}.json"
+    if sublevels_cfg.exists():
+        data = json.loads(sublevels_cfg.read_text())
+        found = any(e.get("sublevel") == sublevel and e.get("date") == patch and not e.get("disabled") for e in data.get("include", []))
+        if not found:
+            all_errors.append(f"  {sublevels_cfg.name}: missing active entry for sublevel {sublevel} / {patch}")
+    else:
+        all_errors.append(f"  {sublevels_cfg.relative_to(REPO_ROOT)}: file not found")
+
     commits = REPO_ROOT / ".github" / "config" / "commits.json"
     if commits.exists():
-        data = json.loads(commits.read_text())
-        found = any(e.get("sublevel") == sublevel and e.get("date") == patch for e in data["include"])
-        if not found:
-            all_errors.append(f"  commits.json: missing entry for sublevel {sublevel} / {patch}")
+        cdata = json.loads(commits.read_text())
+        for req_key in ("sukisu_nova", "susfs", "nomount"):
+            if req_key not in cdata:
+                all_errors.append(f"  commits.json: missing pin section '{req_key}'")
+    else:
+        all_errors.append("  .github/config/commits.json: file not found")
 
     if all_errors:
         print("\n❌ VERSION MISMATCHES FOUND:")
